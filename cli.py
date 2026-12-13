@@ -10,8 +10,8 @@ them. A password never appears on a command line, in output or in errors:
 to a file instead of the screen.
 
 Exit codes: 0 ok · 1 database or credential error · 2 usage · 4 not allowed by
-this agent's settings or rules · 5 not configured · 6 the statement failed (fix
-the SQL).
+this connection's access setting · 5 not configured · 6 the statement failed
+(fix the SQL).
 """
 from __future__ import annotations
 
@@ -59,7 +59,8 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     p = p or argparse.ArgumentParser(prog="hermes sql")
     p.description = ("Database connections of this Hermes profile (PostgreSQL, MySQL / MariaDB, ClickHouse). Use "
                      "`hermes -p <profile> sql …` for another profile.")
-    p.epilog = "Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed, 5 not configured, 6 the statement failed."
+    p.epilog = ("Exit codes: 0 ok, 1 error, 2 usage, 4 not allowed by the connection's access, 5 not configured, "
+                "6 the statement failed.")
     sub = p.add_subparsers(dest="sql_command")
 
     s = sub.add_parser("add", help="add or change a connection (asks for what is not given)")
@@ -92,13 +93,11 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     s = sub.add_parser("schema", help="tables of a connection; --table for columns and keys")
     s.add_argument("connection", nargs="?", default="")
     s.add_argument("--table", default="", help="a table name, schema.table, or part of a name")
-    s = sub.add_parser("query", help="run one read-only statement")
+    s = sub.add_parser("query", help="run SQL (what is allowed depends on the connection's access)")
     _statement_args(s)
     s.add_argument("--max-rows", type=int)
     s.add_argument("--out", help="write the full result to this file instead (up to export_rows rows)")
     s.add_argument("--format", choices=["csv", "json"], default="csv")
-    s = sub.add_parser("execute", help="run one changing statement (connections with access write or admin)")
-    _statement_args(s)
     return p
 
 
@@ -161,8 +160,6 @@ def _dispatch(s: SQL, cmd: str, a: argparse.Namespace) -> int:
             _emit(s.export(a.connection, _sql(a), Path(a.out), a.format))
         else:
             _emit(s.query(a.connection, _sql(a), a.max_rows))
-    elif cmd == "execute":
-        _emit(s.execute(a.connection, _sql(a)))
     else:  # pragma: no cover - argparse rejects unknown commands
         return EXIT_USAGE
     return 0
@@ -228,7 +225,7 @@ def cmd_add(a: argparse.Namespace) -> int:
     if not name and interactive:
         print(f"A database connection for the Hermes profile '{account.profile_name()}'.")
         print("Give the agent a database user of its own that may do only what the agent should (for reading: "
-              "SELECT on the tables it needs).\n")
+              "SELECT on the tables it needs). The database user is the real limit on what the agent can do.\n")
         name = _ask("Connection name (e.g. orders)").lower()
     old = dict(conns.get(name) or {}) if isinstance(conns.get(name), dict) else {}
 
@@ -252,8 +249,8 @@ def cmd_add(a: argparse.Namespace) -> int:
     spec["user"] = value(a.user, "user", "User")
     if a.ca_file:
         spec["ca_file"] = a.ca_file
-    spec["access"] = value(a.access, "access", "Access (read, write = may change rows, admin = also the schema)",
-                           "read")
+    spec["access"] = value(a.access, "access", "Access (full = whatever this database user may do, write = change rows only, "
+                                                  "read = read only)", "full")
     description = value(a.description, "description", "Description for the agent (what is in this database)")
     if description:
         spec["description"] = description

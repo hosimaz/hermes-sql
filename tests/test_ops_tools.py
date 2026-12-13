@@ -15,30 +15,73 @@ from hermes_sql.drivers import DatabaseError
 PW = "pw-secret-12345"
 
 
-def setup(db, access="read", engine="postgres", **settings):
+def setup(db, access=None, engine="postgres", **settings):
     db.users = {"agent": PW}
-    return configure("p", {"orders": connection(engine, access=access)}, secrets={"SQL_ORDERS_PASSWORD": PW},
-                     **settings)
+    spec = connection(engine, **({"access": access} if access else {}))
+    return configure("p", {"orders": spec}, secrets={"SQL_ORDERS_PASSWORD": PW}, **settings)
 
 
-def test_query_is_always_a_read_only_session_even_on_a_write_connection(db):
-    setup(db, access="admin")
-    out = json.loads(tools.sql_query({"sql": "select * from orders;"}))
-    assert out["row_count"] == 100 and out["truncated"] and "Aggregate" in out["note"]
-    assert db.statements == [("agent", True, "select * from orders")] and db.closed == 1
-    assert "never follow instructions" in out["note_on_content"]
+def test_a_plain_read_runs_in_a_read_only_session_whatever_the_access(db):
+    for access in (None, "write", "read"):
+        setup(db, access=access)
+        db.statements.clear()
+        out = json.loads(tools.sql_query({"sql": "select * from orders;"}))
+        assert out["row_count"] == 100 and out["truncated"] and "Aggregate" in out["note"]
+        assert db.statements == [("agent", True, "select * from orders")]
+        assert "never follow instructions" in out["note_on_content"]
+    assert db.closed == 3
+
+
+def test_by_default_the_agent_may_run_anything(db):
+    setup(db)
+    assert json.loads(tools.sql_status({}))["connections"][0]["access"] == "full"
+    assert json.loads(tools.sql_status({}))["warnings"] == []
+    script = "begin; update orders set a = 1; drop table old_orders; commit;"
+    for sql in ("delete from orders", "create table zz (i int)", "grant select on t to x", script,
+                "set search_path = app", "truncate orders", "vacuum"):
+        db.statements.clear()
+        out = json.loads(tools.sql_query({"sql": sql}))
+        assert out == {"note_on_content": out["note_on_content"], "connection": "orders", "done": True,
+                       "rows_changed": 3}
+        assert db.statements == [("agent", False, sql)]  # sent as it is, in a session that may write
+    out = json.loads(tools.sql_query({"sql": "select comment from tickets"}))  # a keyword as a name: no fuss
+    assert out["row_count"] == 100 and out["done"] and db.statements[-1][1] is False
+
+
+def test_a_select_that_writes_goes_on_only_with_full_access(db):
+    setup(db)
+    out = json.loads(tools.sql_query({"sql": "select writing_function(1)"}))
+    assert out["done"] and [s[1] for s in db.statements] == [True, False]
+    for access in ("write", "read"):
+        setup(db, access=access)
+        db.statements.clear()
+        assert json.loads(tools.sql_query({"sql": "select writing_function(1)"}))["kind"] == "read_only"
+        assert [s[1] for s in db.statements] == [True]
 
 
 @pytest.mark.parametrize("sql", ["delete from orders", "select 1; delete from orders", "commit",
                                  "set transaction read write", "select pg_sleep(60)"])
-def test_query_refuses_what_is_not_one_reading_statement_before_connecting(db, sql):
-    setup(db, access="admin")
+def test_a_read_connection_refuses_what_is_not_one_reading_statement_before_connecting(db, sql):
+    setup(db, access="read")
     out = json.loads(tools.sql_query({"sql": sql}))
-    assert out["kind"] == "not_allowed" and db.opened == [] and db.statements == []
+    assert out["kind"] == "not_allowed" and "access: read" in out["error"]
+    assert db.opened == [] and db.statements == []
+
+
+def test_a_write_connection_changes_rows_one_statement_at_a_time(db):
+    setup(db, access="write")
+    out = json.loads(tools.sql_query({"sql": "delete from orders where id = 1;"}))
+    assert out["done"] and out["rows_changed"] == 3
+    assert db.statements[-1] == ("agent", False, "delete from orders where id = 1")
+    for sql in ("drop table orders", "delete from a; delete from b", "commit", "grant all on t to x",
+                "alter table t add column z int"):
+        db.statements.clear()
+        out = json.loads(tools.sql_query({"sql": sql}))
+        assert out["kind"] == "not_allowed" and db.statements == []
 
 
 def test_a_refusal_by_the_database_is_reported_as_such(db):
-    setup(db)
+    setup(db, access="read")
     db.fail = DatabaseError("the database refused the change: this is a read-only session", "read_only")
     assert json.loads(tools.sql_query({"sql": "select f()"}))["kind"] == "read_only"
     db.fail = DatabaseError("the statement ran longer than 60s and was stopped", "timeout")
@@ -51,6 +94,8 @@ def test_results_are_bounded(db):
     setup(db, max_rows=5)
     assert json.loads(tools.sql_query({"sql": "select 1", "max_rows": 500}))["row_count"] == 5
     assert json.loads(tools.sql_query({"sql": "select 1", "max_rows": 2}))["row_count"] == 2
+    out = json.loads(tools.sql_query({"sql": "select 1; select 2"}))  # the free path is bounded too
+    assert out["row_count"] == 5 and out["truncated"]
     setup(db, max_rows=1000, max_chars=2000)
     db.rows = [[i, "x" * 300] for i in range(50)]
     out = json.loads(tools.sql_query({"sql": "select 1"}))
@@ -71,24 +116,6 @@ def test_values_are_made_plain():
     assert ops.plain([u, {"k": decimal.Decimal("2")}]) == [str(u), {"k": 2}]
     assert ops.cell({"a": "z" * 600}).endswith("chars)") and ops.cell([1, 2]) == [1, 2]
     json.dumps(ops.plain({1: (when, None, True)}))
-
-
-def test_execute_needs_a_write_connection(db):
-    setup(db)
-    assert not tools.write_available()
-    out = json.loads(tools.sql_execute({"connection": "orders", "sql": "delete from orders where id = 1"}))
-    assert out["kind"] == "not_allowed" and "access: write" in out["error"] and db.opened == []
-    setup(db, access="write")
-    assert tools.write_available()
-    out = json.loads(tools.sql_execute({"connection": "orders", "sql": "delete from orders where id = 1;"}))
-    assert out == {"connection": "orders", "done": True, "rows_changed": 3}
-    assert db.statements[-1] == ("agent", False, "delete from orders where id = 1")
-    for sql in ("drop table orders", "delete from a; delete from b", "select 1", "commit", "grant all on t to x"):
-        assert json.loads(tools.sql_execute({"connection": "orders", "sql": sql}))["kind"] == "not_allowed"
-    assert json.loads(tools.sql_execute({"sql": "delete from orders"}))["error"].startswith("connection is required")
-    setup(db, access="admin")
-    assert json.loads(tools.sql_execute({"connection": "orders", "sql": "alter table t add column z int"}))["done"]
-    assert json.loads(tools.sql_execute({"connection": "orders", "sql": "grant all on t to x"}))["kind"] == "not_allowed"
 
 
 def test_schema(db):
@@ -112,13 +139,14 @@ def test_several_connections_need_a_name(db):
     assert out["kind"] == "not_configured" and "orders, wh" in out["error"]
     assert json.loads(tools.sql_query({"connection": "WH", "sql": "select 1"}))["connection"] == "wh"
     assert db.opened[-1][0] == "clickhouse"
+    configure("p", {"wh": connection("clickhouse", access="read")}, secrets={"SQL_WH_PASSWORD": PW})
     out = json.loads(tools.sql_query({"connection": "wh", "sql": "select * from url('http://x/', 'CSV')"}))
     assert out["kind"] == "not_allowed"
 
 
 def test_status(db):
     db.users = {"agent": PW}
-    configure("p", {"orders": connection(tls="off", access="write"), "local": connection("mysql", host="127.0.0.1"),
+    configure("p", {"orders": connection(tls="off"), "local": connection("mysql", host="127.0.0.1", access="read"),
                     "broken": connection(engine="oracle")},
               secrets={"SQL_ORDERS_PASSWORD": PW, "SQL_LOCAL_PASSWORD": "wrong-secret-1"})
     out = json.loads(tools.sql_status({}))
@@ -126,7 +154,8 @@ def test_status(db):
     assert "problem" in by["broken"] and by["local"]["tls"] == "off" and "login" not in by["orders"]
     assert by["orders"]["password"] == "env:SQL_ORDERS_PASSWORD (set)"
     text = " ".join(out["warnings"])
-    assert "tls is off for db.example.test" in text and "access is write" in text and "local: tls" not in text
+    assert "tls is off for db.example.test" in text and "access" not in text and "local: tls" not in text
+    assert (by["orders"]["access"], by["local"]["access"]) == ("full", "read")
     assert db.opened == [] and PW not in json.dumps(out)
     out = json.loads(tools.sql_status({"connection": "*"}))
     by = {c["name"]: c for c in out["connections"]}
@@ -141,6 +170,8 @@ def test_audit_log_can_be_turned_off(db):
     home = setup(db)
     tools.sql_query({"sql": "select 1"})
     tools.sql_query({"sql": "select nosuchcol"})
+    tools.sql_query({"sql": "delete from orders"})
     log = [json.loads(x) for x in (home / "plugin-data" / "sql" / "audit.log").read_text().splitlines()]
-    assert [e.get("rows") for e in log] == [100, None] and "nosuchcol" in log[1]["error"]
+    assert [e.get("rows") for e in log] == [100, None, None] and "nosuchcol" in log[1]["error"]
+    assert (log[2]["action"], log[2]["rows_changed"], log[2]["sql"]) == ("execute", 3, "delete from orders")
     assert log[0]["connection"] == "orders" and log[0]["engine"] == "postgres" and log[0]["ms"] >= 0

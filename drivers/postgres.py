@@ -14,13 +14,18 @@ Checked on PostgreSQL 16 with psycopg 3.3:
   also only accepts a query, never a statement that writes. ``SHOW`` and
   ``EXPLAIN`` cannot be cursors and are small; they run directly.
 * **Timeout.** ``statement_timeout`` on the session; the server cancels.
+* **Free sessions** (``run``) send the SQL as it is over the simple protocol,
+  inside one transaction that is committed at the end, so several statements
+  take effect together or not at all. A statement that cannot run in a
+  transaction (``VACUUM``, ``CREATE INDEX CONCURRENTLY``) is run again on its
+  own.
 """
 from __future__ import annotations
 
 import re
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from .base import CONNECT_TIMEOUT, DatabaseError, Driver, Session, Target, missing
+from .base import CONNECT_TIMEOUT, DatabaseError, Driver, Result, Session, Target, missing
 
 _BATCH = 1000
 _CURSOR = "hermes_sql_cursor"
@@ -167,6 +172,44 @@ class PostgresSession(Session):
             return cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else None
         except self._psycopg.Error as exc:
             raise _error(exc, self.target) from None
+
+    def run(self, sql: str, limit: int) -> Result:
+        if self.read_only:
+            raise DatabaseError("this is a read-only session", "read_only")
+        psycopg = self._psycopg
+        try:
+            return self._run(sql, limit)
+        except psycopg.Error as exc:
+            if getattr(exc, "sqlstate", None) != "25001":
+                raise _error(exc, self.target) from None
+        # VACUUM, CREATE DATABASE, CREATE INDEX CONCURRENTLY … cannot run inside a transaction: run it
+        # on its own, outside one.
+        try:
+            self.conn.execute("ROLLBACK")
+            return self._run(sql, limit, transaction=False)
+        except psycopg.Error as exc:
+            raise _error(exc, self.target) from None
+
+    def _run(self, sql: str, limit: int, transaction: bool = True) -> Result:
+        """The SQL as it is, over the simple protocol, which accepts several statements."""
+        cur = self.conn.cursor()
+        cur.execute(sql)
+        columns: List[Dict[str, str]] = []
+        rows: List[List[Any]] = []
+        truncated = False
+        changed: Optional[int] = None
+        while True:
+            if cur.description:
+                columns = self._describe(cur)
+                got = cur.fetchmany(limit + 1)
+                rows, truncated = [list(r) for r in got[:limit]], len(got) > limit
+            elif cur.rowcount is not None and cur.rowcount >= 0:
+                changed = (changed or 0) + cur.rowcount
+            if not cur.nextset():
+                break
+        if transaction and self.conn.info.transaction_status != 0:
+            self.conn.execute("COMMIT")
+        return Result(columns, rows, truncated, changed)
 
     def tables(self, contains: str = "") -> List[Dict[str, Any]]:
         like = "%" + contains.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

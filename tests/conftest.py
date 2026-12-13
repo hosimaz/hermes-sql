@@ -78,7 +78,7 @@ class FakeSession(Session):
 
     def rows(self, sql, params=None):
         self._sent(sql)
-        if self.read_only and sql.split()[0].lower() in _WRITES:
+        if self.read_only and (sql.split()[0].lower() in _WRITES or "writing_function" in sql):
             raise DatabaseError("the database refused the change: this is a read-only session", "read_only")
         return list(self.db.columns), iter(self.db.rows)
 
@@ -87,6 +87,15 @@ class FakeSession(Session):
             raise DatabaseError("this is a read-only session", "read_only")
         self._sent(sql)
         return 3
+
+    def run(self, sql, limit):
+        from hermes_sql.drivers.base import Result
+        if self.read_only:
+            raise DatabaseError("this is a read-only session", "read_only")
+        self._sent(sql)
+        if sql.split()[0].lower() in ("select", "with"):
+            return Result(list(self.db.columns), [list(r) for r in self.db.rows[:limit]], len(self.db.rows) > limit)
+        return Result([], [], False, 3)
 
     def tables(self, contains=""):
         return [dict(t) for t in self.db.table_list if contains.lower() in t["name"].lower()]
@@ -176,6 +185,7 @@ def clean_env(monkeypatch, tmp_path):
 
 
 def connection(engine="postgres", **spec):
+    """A connection as a person would write it. ``access`` is left out unless given: the default is full."""
     return {"engine": engine, "host": "db.example.test", "database": "shop", "user": "agent", **spec}
 
 

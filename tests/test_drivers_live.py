@@ -145,10 +145,69 @@ def test_writing_session_and_wrong_password(server):
     with server.driver.open(server.agent(), read_only=False) as s:
         s.execute("insert into hsql_t values (10, 'w')")
     assert [10, "w"] in server.state()[0]
-    with pytest.raises(DatabaseError):
-        with server.driver.open(server.agent(), read_only=False) as s:
-            s.execute("delete from hsql_t where id = 1; delete from hsql_t where id = 2")
+    if server.engine != "mysql":  # a free MySQL session accepts several statements, by design
+        with pytest.raises(DatabaseError):
+            with server.driver.open(server.agent(), read_only=False) as s:
+                s.execute("delete from hsql_t where id = 1; delete from hsql_t where id = 2")
     assert len(server.state()[0]) == 3
     with pytest.raises(DatabaseError) as info:
         server.driver.open(server.admin(AGENT, "not-the-password"))
     assert info.value.kind == "auth" and "not-the-password" not in str(info.value)
+
+
+SCRIPT = {
+    "postgres": "create table hsql_z (i int); insert into hsql_z values (1), (2), (3); "
+                "update hsql_t set v = 'changed' where id = 2; select count(*) as n from hsql_z",
+    "mysql": "create table hsql_z (i int); insert into hsql_z values (1), (2), (3); "
+             "update hsql_t set v = 'changed' where id = 2; select count(*) as n from hsql_z",
+}
+
+
+def test_free_session_runs_anything(server):
+    """``run``: no restrictions. Schema changes, row changes, session statements, and rows back."""
+    with server.driver.open(server.admin(), read_only=False) as s:
+        s.run("drop table if exists hsql_z", 5)
+    if server.engine == "clickhouse":  # one statement per call: the HTTP interface takes no more
+        for sql in ("create table hsql_z (i Int8) engine = MergeTree order by i",
+                    "insert into hsql_z values (1), (2), (3)", "alter table hsql_t update v = 'changed' where id = 2 "
+                    "settings mutations_sync = 1"):
+            with server.driver.open(server.agent(), read_only=False) as s:
+                result = s.run(sql, 5)
+                assert result.rows == []
+        with server.driver.open(server.agent(), read_only=False) as s:
+            result = s.run("select count() as n from hsql_z", 5)
+    else:
+        with server.driver.open(server.agent(), read_only=False) as s:
+            result = s.run(SCRIPT[server.engine], 5)
+    assert result.rows == [[3]] and result.columns[0]["name"] == "n"
+    rows, tables = server.state()
+    assert [2, "changed"] in rows and tables == ["hsql_t", "hsql_z"]
+    with server.driver.open(server.agent(), read_only=False) as s:
+        big = s.run("select id, v from hsql_t order by id", 1)
+    assert big.rows == [[1, "a"]] and big.truncated
+    with server.driver.open(server.agent(), read_only=False) as s:
+        assert s.run("drop table hsql_z", 5).rows == []
+    assert server.state()[1] == ["hsql_t"]
+
+
+def test_free_session_several_statements_are_one_transaction(server):
+    if server.engine == "clickhouse":
+        pytest.skip("ClickHouse has no transactions over HTTP and takes one statement per call")
+    before = server.state()
+    with pytest.raises(DatabaseError):
+        with server.driver.open(server.agent(), read_only=False) as s:
+            s.run("delete from hsql_t where id = 1; insert into hsql_t values (2, 'duplicate key')", 5)
+    assert server.state() == before  # the delete was rolled back with the failed insert
+    with server.driver.open(server.agent(), read_only=False) as s:
+        result = s.run("delete from hsql_t where id = 1; insert into hsql_t values (7, 'new')", 5)
+    assert result.changed == 2 and [r[0] for r in server.state()[0]] == [2, 7]
+
+
+def test_free_session_statements_that_refuse_a_transaction(server):
+    if server.engine != "postgres":
+        pytest.skip("PostgreSQL only")
+    with server.driver.open(server.admin(), read_only=False) as s:  # the table's owner
+        s.run("create index concurrently hsql_i on hsql_t (v)", 5)
+        assert s.run("select indexname from pg_indexes where indexname = 'hsql_i'", 5).rows == [["hsql_i"]]
+    with server.driver.open(server.admin(), read_only=False) as s:
+        s.run("vacuum hsql_t", 5)

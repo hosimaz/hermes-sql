@@ -3,11 +3,13 @@
 * **One account per connection, per profile.** The connection list, the limits
   and every password come from the profile being served, at call time. Nothing
   is cached across calls except a Passbolt value, for a few minutes, in memory.
-* **Read only unless the connection says otherwise.** ``query`` always runs in
-  the database's own read-only mode, whatever the connection's ``access``, after
-  ``sqlguard.check_read`` found it to be one reading statement. ``execute``
-  needs ``access: write`` (rows) or ``access: admin`` (schema too), is checked
-  by ``sqlguard.check_write``, and is committed on its own.
+* **Free unless the connection says otherwise.** A connection's ``access`` is
+  ``full`` by default: the agent may run whatever its database user may,
+  several statements at once included. ``write`` narrows that to single
+  statements that change rows (no schema changes), ``read`` to reading, which
+  the database itself then enforces. A single reading statement always runs in
+  the database's read-only mode with rows streamed, whatever the ``access``:
+  that costs nothing and keeps a huge result out of memory.
 * **One connection per call.** Opened, used for one statement, closed. No pool,
   no state left for the next call or the next profile.
 * **Bounded.** Results are cut to ``max_rows`` rows and ``max_chars``
@@ -34,7 +36,7 @@ from .account import Account, ConfigError, Connection, is_local, profile_home, p
 from .credentials import CredentialError
 from .drivers import DatabaseError, Session, Target
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 _CELL_CHARS = 500
 _TABLE_CAP = 300
 _DETAIL_CAP = 20
@@ -160,7 +162,9 @@ class SQL:
         details: Dict[str, Any] = {"sql": sql[:2000]}
         try:
             out = fn()
-            details["rows"] = out.get("row_count", out.get("rows_changed", out.get("rows")))
+            details["rows"] = out.get("row_count", out.get("rows"))
+            if "rows_changed" in out:
+                details["rows_changed"] = out["rows_changed"]
             return out
         except (DatabaseError, CredentialError) as exc:
             details["error"] = str(exc)[:300]
@@ -197,9 +201,6 @@ class SQL:
             if conn.tls == "off" and not is_local(conn.host):
                 warnings.append(f"{conn.name}: tls is off for {conn.host}; the password and the data cross the "
                                 "network unencrypted. Use it only on a trusted private network.")
-            if conn.access != "read":
-                warnings.append(f"{conn.name}: access is {conn.access}; the agent may change "
-                                + ("rows and the schema" if conn.access == "admin" else "rows") + " there.")
             if "*" in wanted or conn.name.lower() in wanted:
                 try:
                     with self._open(conn, True) as session:
@@ -255,16 +256,52 @@ class SQL:
             raise PolicyError(str(exc)) from None
 
     def query(self, connection: str, sql: str, max_rows: Optional[int] = None) -> Dict[str, Any]:
+        """Run SQL on a connection, as far as its ``access`` allows.
+
+        A single reading statement always runs in the database's read-only mode, with rows streamed.
+        Anything else runs as it is on a ``full`` connection, as one checked row-changing statement on a
+        ``write`` connection, and is refused on a ``read`` connection."""
         conn = self.acct.connection(connection)
-        text = self._check(lambda: sqlguard.check_read(sql, conn.engine))
         limit = max(1, min(int(max_rows or self.acct.max_rows), self.acct.max_rows))
+        try:
+            text: Optional[str] = sqlguard.check_read(sql, conn.engine)
+            why_not = ""
+        except sqlguard.UnsafeSQL as exc:
+            text, why_not = None, str(exc)
+
+        if text is not None:
+            def read() -> Dict[str, Any]:
+                with self._open(conn, True) as session:
+                    result = session.fetch(text, limit)
+                return self._result(conn, result.columns, result.rows, result.truncated, limit)
+
+            try:
+                return self._audited("query", conn, text, read)
+            except DatabaseError as exc:
+                # a SELECT that changes something (a function that writes): only a full connection goes on
+                if exc.kind != "read_only" or conn.access != "full":
+                    raise
+        if conn.access == "read":
+            raise PolicyError((why_not or "this statement changes something") + f". The connection {conn.name!r} "
+                              "is read only (access: read), which a person set.")
+        if conn.access == "write":
+            free = self._check(lambda: sqlguard.check_write(sql, conn.engine))
+        else:
+            free = sql.strip()
+            if not free:
+                raise PolicyError("the SQL is empty")
 
         def run() -> Dict[str, Any]:
-            with self._open(conn, True) as session:
-                result = session.fetch(text, limit)
-            return self._result(conn, result.columns, result.rows, result.truncated, limit)
+            with self._open(conn, False) as session:
+                result = session.run(free, limit)
+            out = self._result(conn, result.columns, result.rows, result.truncated, limit) if result.columns \
+                else {"connection": conn.name}
+            out["done"] = True
+            if result.changed is not None:
+                out["rows_changed"] = result.changed
+            return out
 
-        return self._audited("query", conn, text, run)
+        return self._audited("execute", conn, free, run)
 
     def _result(self, conn: Connection, columns: List[Dict[str, str]], rows: List[List[Any]], truncated: bool,
                 limit: int) -> Dict[str, Any]:
@@ -284,20 +321,6 @@ class SQL:
                            "(COUNT, SUM, GROUP BY) or narrow it rather than reading more rows"
                            + ("." if self.via == "tool" else "; `--out FILE` writes a full result to a file."))
         return out
-
-    def execute(self, connection: str, sql: str) -> Dict[str, Any]:
-        conn = self.acct.connection(connection)
-        if conn.access == "read":
-            raise PolicyError(f"the connection {conn.name!r} is read only (access: read). Changing data needs "
-                              "access: write in this agent's settings, which a person sets.")
-        text = self._check(lambda: sqlguard.check_write(sql, conn.engine, ddl=conn.access == "admin"))
-
-        def run() -> Dict[str, Any]:
-            with self._open(conn, False) as session:
-                changed = session.execute(text)
-            return {"connection": conn.name, "done": True, "rows_changed": changed}
-
-        return self._audited("execute", conn, text, run)
 
     def export(self, connection: str, sql: str, dest: Path, fmt: str = "csv") -> Dict[str, Any]:
         """Write a full result (up to ``export_rows`` rows) to a file. Values are not shortened."""

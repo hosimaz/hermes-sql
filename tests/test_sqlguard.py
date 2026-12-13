@@ -103,8 +103,8 @@ def test_changing_statements_refused(sql):
 
 @pytest.mark.parametrize("sql", ["create table zz (i int)", "alter table t add column z int", "drop table t",
                                  "truncate table t", "create index i on t (a)"])
-def test_schema_changes_need_admin(sql):
+def test_schema_changes_need_full_access(sql):
     with pytest.raises(UnsafeSQL) as info:
-        check_write(sql, ddl=False)
-    assert "admin" in str(info.value) or "starts with" in str(info.value)
+        check_write(sql)
+    assert "access: full" in str(info.value) or "starts with" in str(info.value)
     assert check_write(sql, ddl=True)

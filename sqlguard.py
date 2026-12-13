@@ -1,7 +1,13 @@
 """Checks on the SQL an agent sends: one statement, and what kind.
 
-The database enforces read-only itself (see ``drivers``): a connection with
-``access: read`` runs every statement in a read-only transaction (PostgreSQL,
+These checks are the optional guardrails. A connection with ``access: full``
+(the default) uses ``check_read`` only to recognise a plain reading statement,
+which then runs in a read-only session with streamed rows; anything else is sent
+as it is. ``access: read`` refuses what ``check_read`` refuses, and
+``access: write`` what ``check_write`` refuses.
+
+The database enforces read-only itself (see ``drivers``): a reading session runs
+in a read-only transaction (PostgreSQL,
 MySQL, MariaDB) or with ``readonly`` set (ClickHouse). That only holds while the
 statement cannot end the transaction, change the session or bring a second
 statement along, so before the plugin sends SQL it checks that it is ONE reading
@@ -27,8 +33,8 @@ see.
   that changes server state, reads files, reaches other servers or runs SQL given
   as text.
 * A writing statement (``access: write``) is one statement that does not touch
-  transactions, the session or privileges (GRANT, REVOKE), and no schema change
-  unless ``access: admin``.
+  transactions, the session or privileges (GRANT, REVOKE), and no schema
+  change.
 
 The check keeps a well-meaning agent from changing data by accident; it is not a
 sandbox. Give the agent a database user that may do only what it should.
@@ -180,7 +186,7 @@ def check_write(sql: str, engine: str = "", ddl: bool = False) -> str:
     _refuse(words, _SESSION_WORDS - {"set"}, "a statement may not touch transactions, locks, privileges or the session")
     if not ddl:
         _refuse(words, _DDL_WORDS - {"comment"},
-                "this connection may change rows but not the schema (that needs access: admin)")
+                "this connection may change rows but not the schema (that needs access: full)")
     _functions(code, engine)
     return text
 

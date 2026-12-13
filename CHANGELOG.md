@@ -3,6 +3,20 @@
 Versions follow [SemVer](https://semver.org): a new tool, engine, provider or
 setting is a minor version, a fix is a patch.
 
+## 2.0.0
+
+- **Full access is now the default.** A connection without an `access` setting lets the agent run
+  anything its database user may: row changes, schema changes, several statements in one call (one
+  transaction on PostgreSQL, MySQL and MariaDB). The guardrails are still there, as opt-in settings:
+  `access: read` (read only, enforced by the database) and `access: write` (single statements that
+  change rows). Connections that relied on the old read-only default must now say `access: read`.
+- `sql_execute` is gone: `sql_query` runs everything (and `hermes sql execute` likewise became part
+  of `hermes sql query`). `access: admin` is read as `full`.
+- A plain reading statement still runs in a read-only session with streamed rows on every
+  connection. A SELECT that the database refuses there because it changes something (a function that
+  writes) is run again normally on a `full` connection.
+- The default `timeout` is 300 seconds instead of 60.
+
 ## 1.0.0
 
 - First release: named connections per Hermes profile to PostgreSQL, MySQL / MariaDB and ClickHouse.

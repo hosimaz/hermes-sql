@@ -2,8 +2,11 @@
 
 Checked on MariaDB 10.11 and MySQL 8.4 with PyMySQL 1.2:
 
-* **One statement.** PyMySQL does not ask the server for multi-statement
-  support, so the server refuses a second statement after ``;``.
+* **One statement.** A reading session does not ask the server for
+  multi-statement support, so the server refuses a second statement after
+  ``;``. A free session (``run``) does ask for it: several statements run in
+  one transaction and are committed together. A schema change commits on its
+  own in MySQL and MariaDB, whatever the transaction.
 * **Read only.** A reading session sets ``SET SESSION TRANSACTION READ ONLY``
   and then runs inside ``START TRANSACTION READ ONLY``. Both are needed: with
   only the transaction, a schema change commits it implicitly and then runs.
@@ -26,7 +29,7 @@ from __future__ import annotations
 import ssl
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from .base import CONNECT_TIMEOUT, DatabaseError, Driver, Session, Target, missing
+from .base import CONNECT_TIMEOUT, DatabaseError, Driver, Result, Session, Target, missing
 
 _BATCH = 1000
 
@@ -92,7 +95,7 @@ class MySQLSession(Session):
         self.target, self.read_only = target, read_only
         pymysql = _pymysql()
         self._pymysql = pymysql
-        from pymysql.constants import FIELD_TYPE
+        from pymysql.constants import CLIENT, FIELD_TYPE
         from pymysql.cursors import SSCursor
         self._types = {v: n.lower() for n, v in vars(FIELD_TYPE).items() if isinstance(v, int)}
         self._pending: Any = None
@@ -101,7 +104,8 @@ class MySQLSession(Session):
                 host=target.host, port=target.port, user=target.user, password=target.password,
                 database=target.database or None, connect_timeout=CONNECT_TIMEOUT, read_timeout=target.timeout + 15,
                 write_timeout=target.timeout + 15, charset="utf8mb4", autocommit=True, cursorclass=SSCursor,
-                local_infile=False, ssl=_context(target), program_name="hermes-sql")
+                local_infile=False, ssl=_context(target), program_name="hermes-sql",
+                client_flag=0 if read_only else CLIENT.MULTI_STATEMENTS)
         except (pymysql.Error, OSError) as exc:
             raise _error(exc, target) from None
         try:
@@ -171,6 +175,36 @@ class MySQLSession(Session):
             return count if isinstance(count, int) and count >= 0 else None
         except (self._pymysql.Error, OSError) as exc:
             raise _error(exc, self.target) from None
+
+    def run(self, sql: str, limit: int) -> Result:
+        if self.read_only:
+            raise DatabaseError("this is a read-only session", "read_only")
+        from pymysql.cursors import Cursor
+        columns: List[Dict[str, str]] = []
+        rows: List[List[Any]] = []
+        truncated = False
+        changed: Optional[int] = None
+        try:
+            with self.conn.cursor(Cursor) as cur:
+                cur.execute(sql)
+                while True:
+                    if cur.description:
+                        columns = [{"name": d[0], "type": self._types.get(d[1], str(d[1]))}
+                                   for d in cur.description]
+                        got = cur.fetchmany(limit + 1)
+                        rows, truncated = [list(r) for r in got[:limit]], len(got) > limit
+                    elif isinstance(cur.rowcount, int) and cur.rowcount >= 0:
+                        changed = (changed or 0) + cur.rowcount
+                    if not cur.nextset():
+                        break
+            self.conn.commit()
+        except (self._pymysql.Error, OSError) as exc:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            raise _error(exc, self.target) from None
+        return Result(columns, rows, truncated, changed)
 
     def tables(self, contains: str = "") -> List[Dict[str, Any]]:
         like = "%" + contains.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

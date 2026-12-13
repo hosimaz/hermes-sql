@@ -16,10 +16,13 @@ to be named.
 
 ## Scope
 
-In scope: SQL that gets through `sql_query` (or `hermes sql query`) and changes
-data, the schema, or server or session state, for a database user that would be
-allowed to; a statement `sql_execute` runs on a connection whose `access` does
-not allow it; anything that lets one Hermes profile use another profile's
+By default a connection has `access: full`: the agent may run whatever its
+database user may. That is the intended behaviour, not a vulnerability.
+
+In scope: on a connection with `access: read`, SQL that changes data, the
+schema, or server or session state, for a database user that would be allowed
+to; on a connection with `access: write`, a statement that changes the schema or
+privileges or leaves a transaction or session change behind; anything that lets one Hermes profile use another profile's
 connection or password; that exposes a password (tool results, command lines,
 the agent's shell environment, errors, logs, the audit log, URLs, redirects);
 or that makes the plugin connect to a host other than the configured one.

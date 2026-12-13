@@ -35,7 +35,7 @@ def test_each_profile_uses_its_own_connections_and_password(db, monkeypatch):
     db.opened.clear()
     out = json.loads(tools.sql_query({"sql": "select 1"}))
     assert out["kind"] == "not_configured" and "'gamma'" in out["error"] and db.opened == []
-    assert not tools.read_available() and not tools.write_available()
+    assert not tools.read_available()
 
 
 def test_a_connection_without_its_secret(db):
@@ -84,13 +84,15 @@ def test_connections_as_the_list_the_plugin_writes(db):
 
 def test_defaults_per_engine():
     c = account.Connection("wh", {"engine": "ClickHouse", "host": "ch.example.test", "user": "u"})
-    assert (c.engine, c.tls, c.port, c.access, c.password_ref) == ("clickhouse", "on", 8443, "read",
+    assert (c.engine, c.tls, c.port, c.access, c.password_ref) == ("clickhouse", "on", 8443, "full",
                                                                  "env:SQL_WH_PASSWORD")
     assert account.Connection("wh", {"engine": "clickhouse", "host": "localhost"}).port == 8123
     assert account.Connection("x", {"engine": "mariadb", "host": "127.0.0.1"}).engine == "mysql"
     assert account.Connection("x", {"engine": "postgresql", "host": "h", "tls": False}).tls == "off"
     assert account.Connection("x", {"engine": "postgres", "host": "h", "tls": True}).port == 5432
     assert account.default_env("orders-replica") == "SQL_ORDERS_REPLICA_PASSWORD"
+    assert [account.Connection("x", {"access": a}).access for a in ("", "admin", "Read-Only", "write", "READ")] \
+        == ["full", "full", "read", "write", "read"]
 
 
 def test_secret_names_are_kept_out_of_the_shell(db):
@@ -108,13 +110,16 @@ def run_cli(capsys, *args):
 
 def test_cli(db, tmp_path, capsys, monkeypatch):
     db.users = {"agent": "pw-secret-12345"}
-    home = configure("alpha", {"orders": connection()}, secrets={"SQL_ORDERS_PASSWORD": "pw-secret-12345"})
+    home = configure("alpha", {"orders": connection(), "ro": connection(access="read")},
+                     secrets={"SQL_ORDERS_PASSWORD": "pw-secret-12345", "SQL_RO_PASSWORD": "pw-secret-12345"})
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "slack")
     rc, out, err = run_cli(capsys, "query", "orders", "--query", "select 1")
     assert rc == 0 and len(json.loads(out)["rows"]) == 100 and "pw-secret" not in out + err
-    assert run_cli(capsys, "query", "--query", "delete from t")[0] == 4
-    assert run_cli(capsys, "query", "--query", "select nosuchcol")[0] == 6
-    assert run_cli(capsys, "execute", "orders", "--query", "delete from t where id = 1")[0] == 4
+    assert run_cli(capsys, "query", "--query", "select 1")[0] == 5  # two connections: say which
+    assert run_cli(capsys, "query", "ro", "--query", "delete from t")[0] == 4
+    rc, out, _ = run_cli(capsys, "query", "orders", "--query", "delete from t")
+    assert rc == 0 and json.loads(out)["rows_changed"] == 3
+    assert run_cli(capsys, "query", "orders", "--query", "select nosuchcol")[0] == 6
     assert run_cli(capsys, "query", "nope", "--query", "select 1")[0] == 5
     rc, out, _ = run_cli(capsys, "schema", "orders", "--table", "order_items")
     assert rc == 0 and json.loads(out)["tables"][0]["columns"]
@@ -204,7 +209,7 @@ def test_add_with_the_password_on_stdin(db, capsys, monkeypatch):
     assert rc == 0 and "typed-secret" not in out.out + out.err
     spec, = conftest.hermes().settings["new"]["connections"]
     assert spec == {"name": "orders", "engine": "postgres", "host": "db.example.test", "tls": "on", "port": 5432, "database": "shop",
-                    "user": "agent_ro", "access": "read", "description": "Orders replica",
+                    "user": "agent_ro", "access": "full", "description": "Orders replica",
                     "password": "env:SQL_ORDERS_PASSWORD"}
     assert saved == {"SQL_ORDERS_PASSWORD": "typed-secret-123"}
     assert db.opened[-1][2:4] == ("agent_ro", "typed-secret-123")
@@ -237,7 +242,7 @@ def test_add_by_answering_questions(db, capsys, monkeypatch, how):
     assert rc == 0 and "typed-secret" not in out.out + out.err
     spec, = conftest.hermes().settings["new"]["connections"]
     assert spec["name"] == "warehouse"
-    assert (spec["engine"], spec["tls"], spec["port"], spec["access"]) == ("mariadb", "on", 3306, "read")
+    assert (spec["engine"], spec["tls"], spec["port"], spec["access"]) == ("mariadb", "on", 3306, "full")
     if how == "type":
         assert spec["password"] == "env:SQL_WAREHOUSE_PASSWORD" and saved == {"SQL_WAREHOUSE_PASSWORD": "typed-secret-123"}
         assert db.opened[-1][:4] == ("mysql", "db.example.test", "agent_ro", "typed-secret-123")

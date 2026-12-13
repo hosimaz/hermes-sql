@@ -18,7 +18,7 @@ Hermes:
           user: agent_orders_ro
           password: env:SQL_ORDERS_PASSWORD   # a reference, never the password itself
           tls: "on"                   # verify | on | off
-          access: read                # read | write | admin
+          access: full                # full (default) | write | read
           description: Orders replica, refreshed nightly
 
   It is a list, not a mapping, because Hermes merges a mapping that a plugin
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 PLUGIN_ID = "sql"
 ENGINES = ("postgres", "mysql", "clickhouse")
 _ENGINE_ALIASES = {"postgresql": "postgres", "pg": "postgres", "mariadb": "mysql", "ch": "clickhouse"}
-ACCESS = ("read", "write", "admin")
+ACCESS = ("full", "write", "read")
 TLS = ("verify", "on", "off")
 DEFAULT_PORTS = {"postgres": 5432, "mysql": 3306}
 ENV_PREFIX = "SQL_"
@@ -71,7 +71,7 @@ SETTINGS: Dict[str, Dict[str, Any]] = {
                   "description": "Most characters of a result returned to the agent at once."},
     "export_rows": {"type": "int", "default": 100000, "label": "Max export rows",
                     "description": "Most rows `hermes sql query … --out FILE` writes to a file."},
-    "timeout": {"type": "int", "default": 60, "label": "Timeout (seconds)",
+    "timeout": {"type": "int", "default": 300, "label": "Timeout (seconds)",
                 "description": "Seconds a statement may run before the database stops it."},
     "audit_log": {"type": "bool", "default": True, "label": "Audit log",
                   "description": "Log every statement the agent runs in the profile's plugin-data folder."},
@@ -326,7 +326,11 @@ class Connection:
 
     @property
     def access(self) -> str:
-        return self._get("access").lower() or "read"
+        """``full`` (the default: whatever the database user may do), ``write`` (rows, not the schema) or
+        ``read`` (read only, enforced by the database)."""
+        value = self._get("access").lower()
+        return {"": "full", "admin": "full", "all": "full", "readonly": "read", "read-only": "read",
+                "read_only": "read"}.get(value, value)
 
     @property
     def description(self) -> str:
@@ -405,7 +409,7 @@ class Account:
 
     @property
     def timeout(self) -> int:
-        return self._int("timeout", 1, 3600)
+        return self._int("timeout", 1, 86400)
 
     @property
     def audit_path(self) -> Optional[Path]:
@@ -435,9 +439,6 @@ class Account:
         raise ConfigError(f"this agent has no connection named {name!r}. It has: "
                           + (", ".join(c.name for c in conns) or "none"))
 
-    @property
-    def any_write(self) -> bool:
-        return any(c.access in ("write", "admin") for c in self.connections())
 
 
 def resolve() -> Optional[Account]:

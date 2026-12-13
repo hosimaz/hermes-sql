@@ -15,15 +15,23 @@ to the next.
     fetched as they are read, never the whole result at once, so the caller can
     stop early; ``close()`` then drops the rest.
 
+``session.run(sql, limit)``
+    Only in a session opened with ``read_only=False``: runs the SQL as it is,
+    without restrictions, and commits. Several statements in one call run as one
+    transaction where the engine can (PostgreSQL, MySQL, MariaDB): all of them
+    take effect or none. Returns the rows of the last statement that produced
+    any (at most ``limit``) and the number of rows changed.
+
 ``session.execute(sql)``
-    Runs ONE changing statement, commits it and returns the number of rows it
-    changed (``None`` when the database does not say).
+    Runs a changing statement, commits it and returns the number of rows it
+    changed (``None`` when the database does not say). A small helper; the
+    plugin's own operations use ``run``.
 
 ``session.tables(contains)`` / ``session.columns(tables)``
     The schema, from the database's own catalogue.
 
-Every driver must refuse more than one statement per call and must never put
-the password in an error.
+``rows`` must refuse more than one statement per call: a reading session is
+where the limits are enforced. No driver may ever put the password in an error.
 """
 from __future__ import annotations
 
@@ -64,6 +72,7 @@ class Result:
     columns: List[Dict[str, str]]
     rows: List[List[Any]]
     truncated: bool = False
+    changed: Optional[int] = None   # rows changed, for a statement that returns none (``run``)
 
 
 class Session:
@@ -76,6 +85,9 @@ class Session:
         raise NotImplementedError
 
     def execute(self, sql: str) -> Optional[int]:
+        raise NotImplementedError
+
+    def run(self, sql: str, limit: int) -> Result:
         raise NotImplementedError
 
     def tables(self, contains: str = "") -> List[Dict[str, Any]]:

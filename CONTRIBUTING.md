@@ -6,13 +6,17 @@ Thanks for helping. Bug reports, fixes and well-scoped features are welcome.
 
 - For anything larger than a small fix, open an issue first so we can agree on
   the approach.
-- **Read only means the database says no.** `query` must run in the database's
-  own read-only mode on every engine, and through `sqlguard.check_read` first.
+- **Free by default.** A connection without an `access` setting must let the
+  agent do whatever its database user may. Do not add a check, prompt or limit
+  to the `full` path; a new guardrail is an opt-in setting.
+- **Read only means the database says no.** On an `access: read` connection a
+  statement must run in the database's own read-only mode on every engine, and
+  through `sqlguard.check_read` first.
   A change to either layer needs tests for what it lets through and what it
   refuses, and a run of `tests/test_drivers_live.py` against a real server: the
   fake driver models behaviour, it does not prove it.
-- **One statement, one connection, per call.** No pooling and no state kept
-  between calls or profiles.
+- **One connection per call.** No pooling and no state kept between calls or
+  profiles. A reading session takes exactly one statement.
 - **Bounded.** A driver must hand rows out as they are asked for, never load a
   whole result, and must set a server-side statement timeout.
 - **Zero core edits, documented routes only.** The plugin talks to Hermes through

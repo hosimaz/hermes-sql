@@ -76,11 +76,6 @@ def read_available() -> bool:
     return _acct() is not None
 
 
-def write_available() -> bool:
-    acct = _acct()
-    return acct is not None and acct.any_write
-
-
 # --------------------------------------------------------------------------- #
 # handlers
 # --------------------------------------------------------------------------- #
@@ -100,20 +95,9 @@ def sql_query(args: Dict[str, Any], **_: Any) -> str:
     return _run(lambda s: s.query(_str(args, "connection"), sql, _opt_int(args, "max_rows")), untrusted=True)
 
 
-def sql_execute(args: Dict[str, Any], **_: Any) -> str:
-    sql = (args or {}).get("sql")
-    if not isinstance(sql, str) or not sql.strip():
-        return _error("sql is required")
-    name = _str(args, "connection")
-    if not name:
-        return _error("connection is required for a statement that changes data")
-    return _run(lambda s: s.execute(name, sql))
-
-
 # (name, handler, availability, emoji)
 TOOLS: Tuple[Tuple[str, Callable[..., str], Callable[[], bool], str], ...] = (
     ("sql_status", sql_status, read_available, "⚙️"),
     ("sql_schema", sql_schema, read_available, "📐"),
     ("sql_query", sql_query, read_available, "🧮"),
-    ("sql_execute", sql_execute, write_available, "✏️"),
 )

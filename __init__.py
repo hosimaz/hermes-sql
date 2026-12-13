@@ -1,8 +1,9 @@
 """SQL plugin for Hermes Agent: registration.
 
 Gives each Hermes profile its own named connections to PostgreSQL, MySQL /
-MariaDB and ClickHouse databases: agent tools to read schemas and run SQL, read
-only unless a connection says otherwise, with bounded results and an audit log;
+MariaDB and ClickHouse databases: agent tools to read schemas and run SQL, free
+by default and narrowed per connection where wanted, with bounded results and an
+audit log;
 and ``hermes sql …`` for the operator and the agent's coding sub-agents.
 
 Modules:

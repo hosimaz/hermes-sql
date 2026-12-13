@@ -1,6 +1,6 @@
 # SQL databases plugin for Hermes Agent
 
-Give your [Hermes](https://github.com/NousResearch/hermes-agent) AI agent its own connections to your **PostgreSQL**, **MySQL / MariaDB** and **ClickHouse** databases. The agent reads schemas and answers questions with real numbers, in the dialect of each database. It is read only unless you say otherwise, and the database itself enforces that. The coding agents it starts (Claude Code, Codex) get the same access through `hermes sql` commands. Every Hermes profile has its **own** connections, database users and passwords.
+Give your [Hermes](https://github.com/NousResearch/hermes-agent) AI agent its own connections to your **PostgreSQL**, **MySQL / MariaDB** and **ClickHouse** databases. The agent reads schemas, answers questions with real numbers and changes data and schemas, in the dialect of each database. It works freely by default: whatever its database user may do, it may do. Where you want limits, a connection can be narrowed to row changes only or to read only, which the database itself then enforces. The coding agents it starts (Claude Code, Codex) get the same access through `hermes sql` commands. Every Hermes profile has its **own** connections, database users and passwords.
 
 > A community plugin, not affiliated with Nous Research or any database vendor.
 
@@ -12,7 +12,7 @@ Tested end to end against **PostgreSQL 16, MariaDB 10.11, MySQL 8.4 and ClickHou
 - [Set it up](#set-it-up)
 - [Where passwords come from](#where-passwords-come-from)
 - [Several agents on one machine (profiles)](#several-agents-on-one-machine-profiles)
-- [Safe on production data](#safe-on-production-data)
+- [Guardrails (off by default)](#guardrails-off-by-default)
 - [Settings](#settings)
 - [Troubleshooting](#troubleshooting)
 
@@ -24,10 +24,9 @@ Tested end to end against **PostgreSQL 16, MariaDB 10.11, MySQL 8.4 and ClickHou
 
 | Tool | Does |
 |---|---|
-| `sql_status` | The agent's connections: engine, host, database, read only or not; configuration warnings. Can test a login. |
+| `sql_status` | The agent's connections: engine, host, database, access; configuration warnings. Can test a login. |
 | `sql_schema` | Tables and views with row estimates; with `table`, columns, types, keys and references. |
-| `sql_query` | Run one read-only statement and return the rows. |
-| `sql_execute` | Run one statement that changes data. Offered only when a connection has `access: write` or `admin`. |
+| `sql_query` | Run SQL and return the rows, or how many rows changed. Anything the connection's access allows: by default, everything. |
 
 **`hermes sql` commands**, for the agent's terminal and its coding sub-agents:
 
@@ -35,15 +34,16 @@ Tested end to end against **PostgreSQL 16, MariaDB 10.11, MySQL 8.4 and ClickHou
 hermes sql schema orders --table order_items
 hermes sql query orders --query "select status, count(*) from orders group by 1"
 hermes sql query orders --file query.sql --out result.csv     # the full result, to a file
+hermes sql query orders --file migration.sql                  # several statements, one transaction
 ```
 
-**A skill** (`sql:sql`) that teaches the agent to read the schema first, write for the right dialect, mind cost on large tables, and check a result before reporting it. A second skill, for coding sub-agents, is installed with `hermes sql install-subagent-skill`.
+**A skill** (`sql:sql`) that teaches the agent to read the schema first, write for the right dialect, mind cost on large tables, check a result before reporting it, and look before it changes anything. A second skill, for coding sub-agents, is installed with `hermes sql install-subagent-skill`.
 
 ## Set it up
 
 ### Step 1. Give the agent a database user of its own
 
-Create a user per agent, with only what that agent needs. For an agent that answers questions, that is `SELECT` on the tables it should see:
+Create a user per agent and grant it what that agent should be able to do. The plugin does not restrict the agent by default, so **this user is the limit**: an agent that manages a database gets a user that may; an agent that only answers questions gets `SELECT`:
 
 ```sql
 -- PostgreSQL
@@ -60,9 +60,9 @@ create user agent_events identified by '…' settings readonly = 2;
 grant select on events.* to agent_events;
 ```
 
-On ClickHouse use `readonly = 2`, not `1`: both refuse every write, but with `1` the server also refuses the time and row limits the plugin sets, so a heavy query would keep running on the server. (`readonly = 1` together with a `max_execution_time` of the user's own is fine too. `hermes sql status` warns when neither is in place.)
+For a read-only ClickHouse user use `readonly = 2`, not `1`: both refuse every write, but with `1` the server also refuses the time and row limits the plugin sets, so a heavy query would keep running on the server. (`readonly = 1` together with a `max_execution_time` of the user's own is fine too. `hermes sql status` warns when neither is in place.)
 
-The plugin adds its own read-only layer on top, but the database user is the real boundary: see [Safe on production data](#safe-on-production-data).
+To also limit an agent inside the plugin, see [Guardrails](#guardrails-off-by-default).
 
 ### Step 2. Install the plugin
 
@@ -122,27 +122,34 @@ hermes -p vesta sql add warehouse …
 
 Two agents can use the same database with different users and rights, or see different databases entirely. On one gateway that serves several profiles, every call reads the settings and secrets of the profile it is served for; a profile never falls back to another profile's password or to one in the gateway's environment.
 
-## Safe on production data
+## Guardrails (off by default)
 
-The plugin is built so that a well-meaning agent cannot change your data by accident. Three layers, from strongest to weakest:
+Out of the box the agent may run any SQL its database user may: reads, row changes, schema changes, several statements in one call. On PostgreSQL, MySQL and MariaDB several statements run as one transaction, so they take effect together or not at all (MySQL and MariaDB commit a schema change on its own). ClickHouse takes one statement per call. Every change is committed and cannot be undone.
 
-1. **The database user.** What you granted in step 1. Nothing the plugin does can exceed it. Use a user that may only read wherever the agent only needs to read.
-2. **The database's own read-only mode.** `sql_query` always runs in it, whatever the connection's `access`: a read-only transaction on PostgreSQL, MySQL and MariaDB, `readonly` on ClickHouse. The server refuses the change, not the plugin.
+To narrow a connection, set its `access` (`hermes sql add <name> --access read`):
+
+| `access` | The agent may |
+|---|---|
+| `full` (default) | Run anything its database user may. No checks. |
+| `write` | Read, and run single statements that change rows (INSERT, UPDATE, DELETE, MERGE). No schema changes, no GRANT or REVOKE, no transaction or session statements. |
+| `read` | Read only. |
+
+How `read` is enforced, from strongest to weakest:
+
+1. **The database user.** Nothing the plugin does can exceed it. For an agent that should only read, also give it a user that may only read.
+2. **The database's own read-only mode:** a read-only transaction on PostgreSQL, MySQL and MariaDB, `readonly` on ClickHouse. The server refuses the change, not the plugin.
 3. **A check before sending.** One statement only, starting with SELECT, WITH, VALUES, TABLE, SHOW, DESCRIBE or EXPLAIN, with no keyword that writes or touches a transaction or the session, and no function that sleeps, reads files, reaches other servers or runs SQL given as text. It is conservative: a column called `comment` or `start` must be quoted.
 
 Layers 2 and 3 cover each other. Verified on the real servers with a database user that *may* write: stacked statements, `COMMIT; DELETE …`, `SET TRANSACTION READ WRITE`, writing CTEs, `SELECT … INTO`, `EXPLAIN ANALYZE DELETE`, executable `/*! … */` comments, and ClickHouse `SETTINGS readonly = 0` all leave the data unchanged with layer 3 switched off.
 
-Also:
+What stays on for every connection, because it protects the agent's own working memory and the Hermes process rather than limiting what the agent may do:
 
-- **One connection per call.** Opened, used for one statement, closed. No pool, so no session state can pass from one call or one profile to the next.
-- **Bounded.** Results are cut to `max_rows` and `max_chars`, long values are shortened, rows are streamed rather than loaded, and the database stops a statement after `timeout` seconds.
+- **Bounded results.** A result is cut to `max_rows` and `max_chars` and long values are shortened; `--out` writes a full result to a file. A plain reading statement is streamed in a read-only session, so a huge table is never loaded.
+- **A time limit.** The database stops a statement after `timeout` seconds (300 by default; raise it for long migrations).
+- **One connection per call.** Opened, used, closed. No pool, so no session state passes from one call or one profile to the next. A `SET` or a temporary table therefore lasts for one call: put statements that belong together in the same call.
 - **Encrypted by default.** `tls` is `on` for any host other than this machine. `verify` also checks the server's certificate. `off` for a remote host is flagged as a warning in `sql_status`.
 - **Audit log.** Every statement and export, with the profile and Hermes session, in the profile's `plugin-data/sql/audit.log`. Never a password.
 - **Passwords stay out of the conversation and the shell.** They are not in settings, tool results, errors, logs or command lines, and their secret names are stripped from the environment of commands the agent runs.
-
-**Writing.** A connection with `access: write` lets the agent run single INSERT, UPDATE and DELETE statements with `sql_execute`; `access: admin` also allows schema changes. Each statement is committed on its own and cannot be undone. GRANT, REVOKE, transaction and session statements are refused at every level. Use this only with a database user limited to what the agent should change.
-
-What the plugin cannot do: see inside a function or view the database user may call, or protect data the user is allowed to read from reaching the model.
 
 ## Settings
 
@@ -154,7 +161,7 @@ Per profile, in `config.yaml` under `plugins.entries.sql.settings` (`hermes plug
 | `max_rows` | 100 | Most rows returned to the agent at once. |
 | `max_chars` | 30000 | Most characters of a result returned at once. |
 | `export_rows` | 100000 | Most rows `hermes sql query … --out` writes to a file. |
-| `timeout` | 60 | Seconds a statement may run before the database stops it. |
+| `timeout` | 300 | Seconds a statement may run before the database stops it. |
 | `audit_log` | on | Log every statement in the profile's plugin-data folder. |
 
 A connection:
@@ -174,7 +181,7 @@ plugins:
             password: env:SQL_ORDERS_PASSWORD   # or passbolt:<record>; this env name is the default
             tls: "on"                   # verify | on | off; default on, off for this machine
             ca_file: /etc/ssl/private-ca.pem    # optional, with tls: verify
-            access: read                # read | write | admin
+            access: full                # full (default) | write | read
             description: Orders replica, refreshed nightly
 ```
 
@@ -189,8 +196,8 @@ ClickHouse is reached over its HTTP interface (port 8123, or 8443 with TLS), not
 | `the database refused the login` | Wrong user or password, or the server does not accept this host. `hermes sql status` tests each login. |
 | `TLS problem: … server does not support SSL` | The server has no TLS. Enable it there, or set the connection's `tls` to `off` on a trusted private network. |
 | A long ClickHouse query keeps running on the server | The database user has `readonly = 1` and no time limit of its own. Recreate it with `readonly = 2` (see step 1). |
-| `only reading queries may be run here … contains COMMENT` | A column or table is named like a keyword. Quote it: `"comment"`, or `` `comment` `` on MySQL and ClickHouse. |
-| `the statement ran longer than 60s` | Narrow the query, or raise `timeout`. |
+| `only reading queries may be run here …` | The connection's `access` is `read` and the statement is not a single reading statement. If a column or table is merely named like a keyword, quote it: `"comment"`, or `` `comment` `` on MySQL and ClickHouse. |
+| `the statement ran longer than 300s` | Narrow the query, or raise `timeout`. |
 | `the Python package 'PyMySQL' … is not installed` | The plugin was installed without its packages. Reinstall with `--yes-deps`, or run `hermes pm repair`. |
 | `could not read the Passbolt record …` | The Passbolt plugin is not installed or set up for this profile, or the record is not shared with its Passbolt user. |
 | The tools do not appear | The profile has no connection yet, or the `sql` toolset is off (`hermes tools`). Restart Hermes after installing. |

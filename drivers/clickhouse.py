@@ -34,7 +34,7 @@ import urllib.request
 from decimal import Decimal
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from .base import CONNECT_TIMEOUT, DatabaseError, Driver, Session, Target
+from .base import CONNECT_TIMEOUT, DatabaseError, Driver, Result, Session, Target
 
 _FORMAT = "JSONCompactEachRowWithNamesAndTypes"
 _MAX_LINE = 16 * 1024 * 1024
@@ -212,7 +212,6 @@ class ClickHouseSession(Session):
         return columns, more()
 
     def fetch(self, sql: str, limit: int, params: Any = None):
-        from .base import Result
         columns, it = self.rows(sql, params, limit=limit + 1)
         out: List[List[Any]] = []
         truncated = False
@@ -236,6 +235,43 @@ class ClickHouseSession(Session):
             return int(summary["written_rows"]) if "written_rows" in summary else None
         except (ValueError, TypeError, OSError):
             return None
+        finally:
+            response.close()
+
+    def run(self, sql: str, limit: int) -> Result:
+        """The SQL as it is: one statement (the HTTP interface takes no more), no ``readonly``."""
+        if self.read_only:
+            raise DatabaseError("this is a read-only session", "read_only")
+        settings = dict(self._settings)
+        if settings:  # a readonly = 1 user accepts no setting; it cannot write either
+            settings["default_format"] = _FORMAT
+        response = self._send(sql, None, settings)
+        try:
+            names = self._line(response)
+            if names is None:  # no result: a statement that changes something
+                try:
+                    summary = json.loads(response.headers.get("X-ClickHouse-Summary") or "{}")
+                    changed = int(summary["written_rows"]) if "written_rows" in summary else None
+                except (ValueError, TypeError):
+                    changed = None
+                return Result([], [], False, changed)
+            types = self._line(response) or []
+            columns = [{"name": str(n), "type": str(t)} for n, t in zip(names, types)]
+            rows: List[List[Any]] = []
+            truncated = False
+            while True:
+                row = self._line(response)
+                if row is None:
+                    break
+                if len(row) == 1 and isinstance(row[0], str) and _EXCEPTION_RE.match(row[0]) and len(columns) != 1:
+                    raise self._error(200, row[0])
+                if len(rows) >= limit:
+                    truncated = True
+                    break
+                rows.append(list(row))
+            return Result(columns, rows, truncated, None)
+        except OSError as exc:
+            raise DatabaseError(f"the connection to ClickHouse broke while reading: {exc}", "connect") from None
         finally:
             response.close()
 
