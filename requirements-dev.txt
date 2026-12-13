@@ -1,0 +1,5 @@
+# For the tests. The drivers are the plugin's own runtime dependencies (pyproject.toml).
+pytest>=8.3
+pyyaml>=6
+psycopg[binary]>=3.2,<4
+PyMySQL>=1.1,<2

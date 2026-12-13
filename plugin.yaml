@@ -1,0 +1,33 @@
+name: sql
+label: SQL databases
+kind: standalone
+version: 1.0.0
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=1.0.2"
+license: GPL-3.0-only
+homepage: https://github.com/hosimaz/hermes-sql
+tags: [sql, postgresql, mysql, mariadb, clickhouse, database]
+description: >
+  PostgreSQL, MySQL / MariaDB and ClickHouse for Hermes Agent: each profile gets
+  its own named database connections, with tools to read schemas and run SQL,
+  read only unless a connection says otherwise (enforced by the database itself),
+  passwords from the profile's secrets or from Passbolt, bounded results, an
+  audit log, and `hermes sql` commands for coding sub-agents.
+author: Hossein Mazrooei
+provides_tools:
+  - sql_status
+  - sql_schema
+  - sql_query
+  - sql_execute
+# Per profile: settings in that profile's config.yaml (plugins.entries.sql.settings). Passwords are
+# never there: a connection names where its password comes from, env:SQL_<NAME>_PASSWORD (a secret
+# in that profile's .env or secret source) or passbolt:<record>. `hermes -p <profile> sql add`
+# writes a connection. Nothing is required at install time. Python packages: see pyproject.toml.
+config_schema:
+  connections: {"type": "list", "default": [], "label": "Connections", "description": "Named database connections of this agent, each {name, engine, host, port, database, user, password (a reference such as env:SQL_ORDERS_PASSWORD or passbolt:<record>), tls, ca_file, access, description}. `hermes sql add` writes one."}
+  max_rows: {"type": "int", "default": 100, "label": "Max rows", "description": "Most rows of a result returned to the agent at once."}
+  max_chars: {"type": "int", "default": 30000, "label": "Max characters", "description": "Most characters of a result returned to the agent at once."}
+  export_rows: {"type": "int", "default": 100000, "label": "Max export rows", "description": "Most rows `hermes sql query … --out FILE` writes to a file."}
+  timeout: {"type": "int", "default": 60, "label": "Timeout (seconds)", "description": "Seconds a statement may run before the database stops it."}
+  audit_log: {"type": "bool", "default": true, "label": "Audit log", "description": "Log every statement the agent runs in the profile's plugin-data folder."}

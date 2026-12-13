@@ -1,0 +1,13 @@
+# The Python packages this plugin needs. Hermes reads this file when the plugin is installed
+# (`hermes plugins install … --yes-deps`). ClickHouse needs none: it is reached over HTTP with the
+# standard library.
+[project]
+name = "hermes-sql"
+version = "1.0.0"
+description = "PostgreSQL, MySQL / MariaDB and ClickHouse for Hermes Agent"
+requires-python = ">=3.11"
+license = "GPL-3.0-only"
+dependencies = [
+    "psycopg[binary]>=3.2,<4",
+    "PyMySQL>=1.1,<2",
+]

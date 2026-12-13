@@ -1,0 +1,65 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest
+
+  # The real drivers against real servers: the read-only guarantees are proven here, not by the fake.
+  live:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "postgres 16", image: "postgres:16", port: 5432, var: POSTGRES, admin: "postgres:rootpw-12345"}
+          - {name: "mariadb 10.11", image: "mariadb:10.11", port: 3306, var: MYSQL, admin: "root:rootpw-12345"}
+          - {name: "mysql 8.4", image: "mysql:8.4", port: 3306, var: MYSQL, admin: "root:rootpw-12345"}
+          - {name: "clickhouse 25.8", image: "clickhouse/clickhouse-server:25.8", port: 8123, var: CLICKHOUSE, admin: "admin:rootpw-12345"}
+    name: live (${{ matrix.name }})
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: rootpw-12345
+          MARIADB_ROOT_PASSWORD: rootpw-12345
+          MYSQL_ROOT_PASSWORD: rootpw-12345
+          CLICKHOUSE_USER: admin
+          CLICKHOUSE_PASSWORD: rootpw-12345
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 127.0.0.1:15000:${{ matrix.port }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - name: Wait for the server and run the live tests
+        env:
+          HERMES_SQL_TEST_ADMIN: ${{ matrix.admin }}
+        run: |
+          export HERMES_SQL_TEST_${{ matrix.var }}=127.0.0.1:15000
+          for attempt in $(seq 1 40); do
+            if python -m pytest -q tests/test_drivers_live.py -k reading_schema; then break; fi
+            sleep 3
+          done
+          python -m pytest -rs tests/test_drivers_live.py
