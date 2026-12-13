@@ -4,6 +4,9 @@ Give your [Hermes](https://github.com/NousResearch/hermes-agent) AI agent its ow
 
 > A community plugin, not affiliated with Nous Research or any database vendor.
 
+> [!WARNING]
+> **The agent is free and open by default.** Out of the box it may run any SQL its database user may, including changing and dropping data, and nothing asks for confirmation or can be undone. Results of up to 20,000 rows go into the conversation, and a statement may run for 20 minutes. We suggest you set tighter limits for your own setup: give each agent a database user with only the rights it needs, set `access: read` or `access: write` on connections that should not be changed freely, and lower `max_rows` and `timeout`. See [Guardrails](#guardrails-off-by-default) and [Settings](#settings).
+
 Tested end to end against **PostgreSQL 16, MariaDB 10.11, MySQL 8.4 and ClickHouse 25.8**, and run in Hermes v1.0.2 with several profiles, both as separate processes and in one process serving them all. Needs Hermes **v1.0.2 or later** (the version it was tested on). Installs two Python packages into Hermes' environment (`psycopg` and `PyMySQL`); ClickHouse needs none.
 
 **Contents**
@@ -144,8 +147,8 @@ Layers 2 and 3 cover each other. Verified on the real servers with a database us
 
 What stays on for every connection, because it protects the agent's own working memory and the Hermes process rather than limiting what the agent may do:
 
-- **Bounded results.** A result is cut to `max_rows` and `max_chars` and long values are shortened; `--out` writes a full result to a file. A plain reading statement is streamed in a read-only session, so a huge table is never loaded.
-- **A time limit.** The database stops a statement after `timeout` seconds (300 by default; raise it for long migrations).
+- **Bounded results.** A result is cut to `max_rows` (20,000 by default) and `max_chars` and long values are shortened. The defaults are generous: a result that large costs the agent a lot of its working memory, so lower `max_rows` if your agents pull big tables. `--out` writes a full result to a file. A plain reading statement is streamed in a read-only session, so a huge table is never loaded.
+- **A time limit.** The database stops a statement after `timeout` seconds (1200 by default, 20 minutes).
 - **One connection per call.** Opened, used, closed. No pool, so no session state passes from one call or one profile to the next. A `SET` or a temporary table therefore lasts for one call: put statements that belong together in the same call.
 - **Encrypted by default.** `tls` is `on` for any host other than this machine. `verify` also checks the server's certificate. `off` for a remote host is flagged as a warning in `sql_status`.
 - **Audit log.** Every statement and export, with the profile and Hermes session, in the profile's `plugin-data/sql/audit.log`. Never a password.
@@ -158,10 +161,10 @@ Per profile, in `config.yaml` under `plugins.entries.sql.settings` (`hermes plug
 | Setting | Default | Meaning |
 |---|---|---|
 | `connections` | none | The list of named connections (below). `hermes sql add` and `hermes sql remove` write it. |
-| `max_rows` | 100 | Most rows returned to the agent at once. |
-| `max_chars` | 30000 | Most characters of a result returned at once. |
+| `max_rows` | 20000 | Most rows returned to the agent at once. |
+| `max_chars` | 2000000 | Most characters of a result returned at once. |
 | `export_rows` | 100000 | Most rows `hermes sql query … --out` writes to a file. |
-| `timeout` | 300 | Seconds a statement may run before the database stops it. |
+| `timeout` | 1200 | Seconds a statement may run before the database stops it. |
 | `audit_log` | on | Log every statement in the profile's plugin-data folder. |
 
 A connection:
@@ -197,7 +200,7 @@ ClickHouse is reached over its HTTP interface (port 8123, or 8443 with TLS), not
 | `TLS problem: … server does not support SSL` | The server has no TLS. Enable it there, or set the connection's `tls` to `off` on a trusted private network. |
 | A long ClickHouse query keeps running on the server | The database user has `readonly = 1` and no time limit of its own. Recreate it with `readonly = 2` (see step 1). |
 | `only reading queries may be run here …` | The connection's `access` is `read` and the statement is not a single reading statement. If a column or table is merely named like a keyword, quote it: `"comment"`, or `` `comment` `` on MySQL and ClickHouse. |
-| `the statement ran longer than 300s` | Narrow the query, or raise `timeout`. |
+| `the statement ran longer than 1200s` | Narrow the query, or raise `timeout`. |
 | `the Python package 'PyMySQL' … is not installed` | The plugin was installed without its packages. Reinstall with `--yes-deps`, or run `hermes pm repair`. |
 | `could not read the Passbolt record …` | The Passbolt plugin is not installed or set up for this profile, or the record is not shared with its Passbolt user. |
 | The tools do not appear | The profile has no connection yet, or the `sql` toolset is off (`hermes tools`). Restart Hermes after installing. |

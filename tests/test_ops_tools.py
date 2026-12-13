@@ -90,6 +90,19 @@ def test_a_refusal_by_the_database_is_reported_as_such(db):
     assert db.closed == 3
 
 
+def test_generous_defaults(db):
+    db.users = {"agent": PW}
+    from conftest import hermes
+    hermes().settings["d"] = {"connections": {"orders": connection()}}
+    hermes().secrets["d"] = {"SQL_ORDERS_PASSWORD": PW}
+    hermes().active = "d"
+    db.rows = [[i, f"c{i}"] for i in range(25000)]
+    out = json.loads(tools.sql_query({"sql": "select * from orders"}))
+    assert out["row_count"] == 20000 and out["truncated"]
+    status = json.loads(tools.sql_status({}))
+    assert (status["max_rows"], status["timeout_seconds"]) == (20000, 1200)
+
+
 def test_results_are_bounded(db):
     setup(db, max_rows=5)
     assert json.loads(tools.sql_query({"sql": "select 1", "max_rows": 500}))["row_count"] == 5

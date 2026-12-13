@@ -192,6 +192,7 @@ def connection(engine="postgres", **spec):
 def configure(name, connections, *, secrets=None, **settings):
     """Configure profile ``name`` and serve it."""
     h = hermes()
+    settings.setdefault("max_rows", 100)  # small for the tests; test_generous_defaults checks the real one
     h.settings[name] = {"connections": connections, **settings}
     h.secrets[name] = dict(secrets or {})
     h.active = name

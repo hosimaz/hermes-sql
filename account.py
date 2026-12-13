@@ -65,13 +65,13 @@ SETTINGS: Dict[str, Dict[str, Any]] = {
                                    "database, user, password (a reference such as env:SQL_ORDERS_PASSWORD or "
                                    "passbolt:<record>), tls, ca_file, access, description}. `hermes sql add` "
                                    "writes one."},
-    "max_rows": {"type": "int", "default": 100, "label": "Max rows",
+    "max_rows": {"type": "int", "default": 20000, "label": "Max rows",
                  "description": "Most rows of a result returned to the agent at once."},
-    "max_chars": {"type": "int", "default": 30000, "label": "Max characters",
+    "max_chars": {"type": "int", "default": 2000000, "label": "Max characters",
                   "description": "Most characters of a result returned to the agent at once."},
     "export_rows": {"type": "int", "default": 100000, "label": "Max export rows",
                     "description": "Most rows `hermes sql query … --out FILE` writes to a file."},
-    "timeout": {"type": "int", "default": 300, "label": "Timeout (seconds)",
+    "timeout": {"type": "int", "default": 1200, "label": "Timeout (seconds)",
                 "description": "Seconds a statement may run before the database stops it."},
     "audit_log": {"type": "bool", "default": True, "label": "Audit log",
                   "description": "Log every statement the agent runs in the profile's plugin-data folder."},
@@ -397,15 +397,15 @@ class Account:
 
     @property
     def max_rows(self) -> int:
-        return self._int("max_rows", 1, 5000)
+        return self._int("max_rows", 1, 10_000_000)
 
     @property
     def max_chars(self) -> int:
-        return self._int("max_chars", 2_000, 1_000_000)
+        return self._int("max_chars", 2_000, 1_000_000_000)
 
     @property
     def export_rows(self) -> int:
-        return self._int("export_rows", 1, 5_000_000)
+        return self._int("export_rows", 1, 100_000_000)
 
     @property
     def timeout(self) -> int:

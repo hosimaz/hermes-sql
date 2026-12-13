@@ -3,6 +3,12 @@
 Versions follow [SemVer](https://semver.org): a new tool, engine, provider or
 setting is a minor version, a fix is a patch.
 
+## 2.1.0
+
+- Looser defaults: `max_rows` is 20000 (was 100), `max_chars` 2000000 (was 30000) so that many rows
+  fit, and `timeout` 1200 seconds (was 300). Lower them in a profile's settings where wanted.
+- The README opens with a warning that the agent is free by default, and what to tighten.
+
 ## 2.0.0
 
 - **Full access is now the default.** A connection without an `access` setting lets the agent run

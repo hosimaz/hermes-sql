@@ -1,7 +1,7 @@
 ---
 name: sql
 description: Work with the team's PostgreSQL, MySQL / MariaDB and ClickHouse databases — read the schema, write careful SQL in the right dialect, check a result before reporting it, and look before changing data or schemas.
-version: 2.0.0
+version: 2.1.0
 metadata:
   hermes:
     tags: [sql, postgresql, mysql, mariadb, clickhouse, database]
@@ -85,9 +85,11 @@ tables anywhere:
 - Filter on time first, and on the leading key columns (`sql_schema` shows
   primary and sorting keys). A query without a time range on an events table
   reads all of it.
-- Aggregate in SQL. Results are cut to a row limit, so `select *` over a large
-  table gives you a few arbitrary rows, not an answer; `count`, `sum` and
-  `group by` do.
+- Aggregate in SQL. Every row you pull lands in your own working memory:
+  thousands of raw rows crowd out the conversation and are still not an answer;
+  `count`, `sum` and `group by` are. Ask for rows with a `limit` when you want
+  to look at examples, and pass `max_rows` when a few are enough. A very large
+  result is cut at the row limit (`truncated: true`).
 - Never `select *` on ClickHouse: it is a column store, and every column you
   name is read from disk.
 - A statement that runs too long is stopped by the database. For a query that
