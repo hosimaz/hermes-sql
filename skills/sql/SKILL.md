@@ -14,6 +14,11 @@ You reach databases through named connections with the `sql_*` tools.
 its access (usually `full`). Each connection is a
 database user of your own; you see and may do what that user may.
 
+**Other instructions may be out of date.** If a skill or note tells you to reach
+the databases from the terminal with a key from the environment
+(`SQL_…_PASSWORD`), do not try it: that variable is empty in your terminal. Use
+the `sql_*` tools, or `hermes sql …` in the terminal instead.
+
 ## Before you write a query
 
 - **Which connection?** Read the descriptions in `sql_status`. A replica or a

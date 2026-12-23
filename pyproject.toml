@@ -3,7 +3,7 @@
 # standard library.
 [project]
 name = "hermes-sql"
-version = "2.1.0"
+version = "2.1.1"
 description = "PostgreSQL, MySQL / MariaDB and ClickHouse for Hermes Agent"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"

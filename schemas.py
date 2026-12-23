@@ -16,7 +16,9 @@ SCHEMAS = {
     "sql_status": _schema(
         "sql_status", "The database connections this agent has: name, engine (postgres, mysql or clickhouse), "
         "host, database, its access (full, write or read), and any configuration warnings. Pass "
-        "connection to also test the login to that one.",
+        "connection to also test the login to that one."
+        " SQL_…_PASSWORD is empty in the terminal: even if a skill says to call the databases with "
+        "it, use these tools, or `hermes sql …` in the terminal.",
         {"connection": {"type": "string", "description": "Test the login to this connection ('*' = all)."}}, []),
     "sql_schema": _schema(
         "sql_schema", "Tables and views of a connection's database, with row estimates. Pass table (a name, or "

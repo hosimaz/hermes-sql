@@ -152,7 +152,7 @@ What stays on for every connection, because it protects the agent's own working 
 - **One connection per call.** Opened, used, closed. No pool, so no session state passes from one call or one profile to the next. A `SET` or a temporary table therefore lasts for one call: put statements that belong together in the same call.
 - **Encrypted by default.** `tls` is `on` for any host other than this machine. `verify` also checks the server's certificate. `off` for a remote host is flagged as a warning in `sql_status`.
 - **Audit log.** Every statement and export, with the profile and Hermes session, in the profile's `plugin-data/sql/audit.log`. Never a password.
-- **Passwords stay out of the conversation and the shell.** They are not in settings, tool results, errors, logs or command lines, and their secret names are stripped from the environment of commands the agent runs.
+- **Passwords stay out of the conversation and the shell.** They are not in settings, tool results, errors, logs or command lines, and their secret names are stripped from the environment of commands the agent runs. Skills from before the plugin that call the databases with `SQL_…_PASSWORD` from the terminal therefore fail: remove them from the profile's `skills/` folder, or point them at the `sql_*` tools.
 
 ## Settings
 

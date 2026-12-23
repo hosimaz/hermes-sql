@@ -3,6 +3,12 @@
 Versions follow [SemVer](https://semver.org): a new tool, engine, provider or
 setting is a minor version, a fix is a patch.
 
+## 2.1.1
+
+- The agent is told, in the tool descriptions and the skills, that `SQL_…_PASSWORD` is empty in its
+  terminal and that it should use the plugin instead. Before, an older skill that calls the databases
+  with that variable could still lead it to a first attempt that fails.
+
 ## 2.1.0
 
 - Looser defaults: `max_rows` is 20000 (was 100), `max_chars` 2000000 (was 30000) so that many rows

@@ -14,6 +14,10 @@ whose terminal started you) through its named connections. It finds the
 credentials itself: no password in your environment; never put one on a command
 line or in code. Output is JSON.
 
+If another skill or note tells you to reach the databases with a key from the
+environment (`SQL_…_PASSWORD`), do not try it: it is empty here.
+Use `hermes sql`.
+
 Check what you may use: `hermes sql status` (connections, their engines and
 their access).
 
