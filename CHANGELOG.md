@@ -3,6 +3,12 @@
 Versions follow [SemVer](https://semver.org): a new tool, engine, provider or
 setting is a minor version, a fix is a patch.
 
+## 2.1.2
+
+- When the agent opens a skill that names one of the plugin's hidden keys, or runs a command that reads
+  one, the result now carries a note saying the key is not there and what to use instead. An older skill
+  is so corrected as it is opened, before the agent tries it. Nothing is blocked or changed otherwise.
+
 ## 2.1.1
 
 - The agent is told, in the tool descriptions and the skills, that `SQL_…_PASSWORD` is empty in its
