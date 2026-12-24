@@ -36,7 +36,7 @@ from .account import Account, ConfigError, Connection, is_local, profile_home, p
 from .credentials import CredentialError
 from .drivers import DatabaseError, Session, Target
 
-VERSION = "2.1.3"
+VERSION = "2.1.4"
 _CELL_CHARS = 500
 _TABLE_CAP = 300
 _DETAIL_CAP = 20
