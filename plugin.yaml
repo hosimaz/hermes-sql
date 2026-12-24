@@ -1,7 +1,7 @@
 name: sql
 label: SQL databases
 kind: standalone
-version: 2.1.2
+version: 2.1.3
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=1.0.2"
@@ -20,6 +20,8 @@ provides_tools:
   - sql_status
   - sql_schema
   - sql_query
+provides_middleware:
+  - tool_execution
 # Per profile: settings in that profile's config.yaml (plugins.entries.sql.settings). Passwords are
 # never there: a connection names where its password comes from, env:SQL_<NAME>_PASSWORD (a secret
 # in that profile's .env or secret source) or passbolt:<record>. `hermes -p <profile> sql add`

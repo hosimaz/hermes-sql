@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 from hermes_sql import old_instructions as old
 
@@ -85,6 +87,8 @@ def test_registers_where_hermes_supports_it():
     old.register(Ctx())
     old.register(object())
     assert calls == [("tool_execution", old.on_tool_execution)]
+    manifest = yaml.safe_load((Path(__file__).resolve().parent.parent / "plugin.yaml").read_text())
+    assert manifest["provides_middleware"] == [kind for kind, _ in calls]
 
 
 def test_no_note_when_the_key_is_not_hidden(monkeypatch):
